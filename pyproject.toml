@@ -37,11 +37,12 @@ include = ["xtomo*", "examples*"]
 # Command-line entry points
 # ---------------------------------------------------------------------------
 [project.scripts]
-xtomo-emissivity = "xtomo.core_xray_emissivity:main"
-xtomo-plot       = "xtomo.plot_core_emissivity:main"
-xtomo-compare    = "xtomo.compare_brightness_emissivity:main"
-xtomo-example    = "examples.example_xtomo:main"
-xtomo-mask-cords = "xtomo.mask_cords:main"
+xtomo-emissivity   = "xtomo.core_xray_emissivity:main"
+xtomo-plot         = "xtomo.plot_core_emissivity:main"
+xtomo-compare      = "xtomo.compare_brightness_emissivity:main"
+xtomo-compare-1d2d = "xtomo.compare_1d_2d_emissivity:main"
+xtomo-example      = "examples.example_xtomo:main"
+xtomo-mask-cords   = "xtomo.mask_cords:main"
 
 # ---------------------------------------------------------------------------
 # Ruff linter / formatter
