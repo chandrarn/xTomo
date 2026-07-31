@@ -264,6 +264,15 @@ def read_efit_data(shot: int, tree: str = "analysis"):
     zbbbs = np.asarray(conn.get("\\efit_geqdsk:zbbbs").data(), dtype=float)
     nbbbs = np.asarray(conn.get("\\efit_geqdsk:nbbbs").data(), dtype=int)
     conn.closeAllTrees()
+
+    # LCFS arrays come back as (n_time, n_pts) or (n_pts, n_time) depending on
+    # the EFIT tree (e.g. efit21 is spatial-first). Normalise to time-first so
+    # callers can index a boundary polygon by time index.
+    n_time = len(efit_times)
+    if rbbbs.ndim == 2 and rbbbs.shape[0] != n_time and rbbbs.shape[1] == n_time:
+        rbbbs = rbbbs.T
+        zbbbs = zbbbs.T
+
     return efit_times, r_magx, z_magx, rbbbs, zbbbs, nbbbs
 
 
@@ -289,11 +298,11 @@ def read_efit_psi(shot: int, tree: str = "analysis"):
     R_grid = np.asarray(conn.get("dim_of(\\efit_geqdsk:psirz,0)").data(), dtype=float)
     Z_grid = np.asarray(conn.get("dim_of(\\efit_geqdsk:psirz,1)").data(), dtype=float)
     psi_ax = np.asarray(
-        conn.get("\\analysis::top.efit.results.a_eqdsk:simagx").data(), dtype=float
-    )  # Updated from MDS+ path:'\\efit_aeqdsk:ssimag'
+        conn.get(f"\\{tree}::top.efit.results.a_eqdsk:simagx").data(), dtype=float
+    )  # axis flux; pinned to the same tree as psirz to keep array lengths aligned
     psi_bndry = np.asarray(
-        conn.get("\\analysis::top.efit.results.a_eqdsk:sibdry").data(), dtype=float
-    )  # See above comment, :sibry
+        conn.get(f"\\{tree}::top.efit.results.a_eqdsk:sibdry").data(), dtype=float
+    )  # boundary flux; same tree as above
     conn.closeAllTrees()
 
     # Make sure time is the first axis.

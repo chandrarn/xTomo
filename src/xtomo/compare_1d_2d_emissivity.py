@@ -90,17 +90,17 @@ def compare_1d_2d_emissivity(
     e_1d = res["emissivity"][0]
     wall_1d = res["wall_seconds"]
 
-    peak_1d = rho_c[int(np.nanargmax(e_1d))]
-    peak_2d = rho_c[int(np.nanargmax(e_2d))]
+    i_1d = int(np.nanargmax(e_1d))
+    i_2d = int(np.nanargmax(e_2d))
     shell_w = shell_edges[1] - shell_edges[0]
     both = np.isfinite(e_1d) & np.isfinite(e_2d)
     scale = np.nanmax(np.abs(e_2d[both])) if both.any() else np.nan
     nrms = (float(np.sqrt(np.nanmean((e_1d[both] - e_2d[both]) ** 2)) / scale)
             if both.any() and scale > 0 else np.nan)
 
-    print(f"peak rho: 1D={peak_1d:.3f}  2D-projected={peak_2d:.3f}  "
+    print(f"peak rho: 1D={rho_c[i_1d]:.3f}  2D-projected={rho_c[i_2d]:.3f}  "
           f"(shell width {shell_w:.3f}) -> "
-          f"{'OK' if abs(peak_1d - peak_2d) <= shell_w else 'MISMATCH'}")
+          f"{'OK' if abs(i_1d - i_2d) <= 1 else 'MISMATCH'}")
     print(f"normalized RMS difference: {nrms:.3f}")
     print(f"wall time: 1D {wall_1d:.2f} s vs 2D {wall_2d:.2f} s "
           f"(x{wall_2d / max(wall_1d, 1e-9):.0f} speed-up, tree {efit_tree}, "
