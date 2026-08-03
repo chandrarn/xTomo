@@ -25,6 +25,7 @@ Contributed from the DEFUSE C-Mod interface repository
 """
 from __future__ import annotations
 
+import argparse
 import time as _time
 
 import numpy as np
@@ -189,3 +190,40 @@ def flux_surface_inversion(
         "tree": grid.tree,
         "wall_seconds": _time.perf_counter() - t_start,
     }
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument("--shot", type=int, required=True, help="C-Mod shot number")
+    ap.add_argument("--times", type=float, nargs="+", default=None,
+                    help="reconstruction times [s] (default: every EFIT slice)")
+    ap.add_argument("--tree", default=None,
+                    help="EFIT tree (default: efit21->efit18->analysis)")
+    ap.add_argument("--nshells", type=int, default=20, help="number of rho shells")
+    ap.add_argument("--reg", type=float, default=0.05,
+                    help="2nd-difference regularization strength")
+    ap.add_argument("--out", default=None,
+                    help="output .npz path (default: profile1d_<shot>.npz)")
+    ap.add_argument("--quiet", action="store_true", help="suppress per-slice progress")
+    args = ap.parse_args()
+
+    res = flux_surface_inversion(
+        args.shot,
+        times=args.times,
+        tree=args.tree,
+        nshells=args.nshells,
+        reg=args.reg,
+        verbose=not args.quiet,
+    )
+    ok = np.isfinite(res["emissivity"]).any(axis=1)
+    print(f"inverted {int(ok.sum())}/{len(res['times'])} slices "
+          f"(tree {res['tree']}, {res['wall_seconds']:.2f} s)")
+    out = args.out if args.out is not None else f"profile1d_{args.shot}.npz"
+    np.savez(out, **res)
+    print("saved", out)
+
+
+if __name__ == "__main__":
+    main()
