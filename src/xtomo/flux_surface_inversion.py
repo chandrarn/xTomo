@@ -23,6 +23,7 @@ Contributed from the DEFUSE C-Mod interface repository
 ``flux_surface_inversion``, adapted here to import the package's own
 ``xtomo_mds`` readers and ``efit_rho`` mapping.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -43,14 +44,13 @@ from .xtomo_mds import (
 )
 
 XTOMO_ARRAYS = (1, 3)
-CHORD_STEP = 0.002        # [m] sampling step along each chord
-CHORD_SPAN = 2.5          # [m] sampled length from each detector
-BRIGHT_WINDOW = 5e-4      # [s] brightness averaging half-window
+CHORD_STEP = 0.002  # [m] sampling step along each chord
+CHORD_SPAN = 2.5  # [m] sampled length from each detector
+BRIGHT_WINDOW = 5e-4  # [s] brightness averaging half-window
 
 
 # ----------------------------------------------------------------------------
-def _chord_sample_points(shot: int, arrays=XTOMO_ARRAYS, step=CHORD_STEP,
-                         span=CHORD_SPAN):
+def _chord_sample_points(shot: int, arrays=XTOMO_ARRAYS, step=CHORD_STEP, span=CHORD_SPAN):
     """Sample points along every chord of the requested arrays.
 
     Returns (points[n_chords, n_samples, 2], chord_ids[list of (array, ch)]).
@@ -77,8 +77,9 @@ def _chord_sample_points(shot: int, arrays=XTOMO_ARRAYS, step=CHORD_STEP,
     return np.asarray(pts), ids
 
 
-def _path_length_matrix(grid: EfitFluxGrid, pts: np.ndarray, t: float,
-                        shell_edges: np.ndarray, step: float) -> np.ndarray:
+def _path_length_matrix(
+    grid: EfitFluxGrid, pts: np.ndarray, t: float, shell_edges: np.ndarray, step: float
+) -> np.ndarray:
     """L[c, k] = path length of chord c inside rho shell k at time t [m]."""
     n_ch, n_s, _ = pts.shape
     flat = pts.reshape(-1, 2)
@@ -140,19 +141,21 @@ def flux_surface_inversion(
         grid = load_flux_grid_from_conn(conn, shot, tree)
 
     # brightness (both arrays, stacked in chord-id order)
-    bright_t, bright, valid_rows = None, [], []
+    bright_t = None
+    bright_parts: list[np.ndarray] = []
     for arr in arrays:
         tb, zb, _, _ = read_xray_brightness(shot, array=arr, fix_bad_channels=True)
         if bright_t is None:
             bright_t = tb
         n = min(len(bright_t), len(tb))
-        bright.append(zb[:n, :])
+        bright_parts.append(zb[:n, :])
         bright_t = bright_t[:n]
-    bright = np.hstack(bright)  # [npts, n_chords_total]
+    bright = np.hstack(bright_parts)  # [npts, n_chords_total]
 
     pts, ids = _chord_sample_points(shot, arrays=arrays, step=step)
-    assert pts.shape[0] == bright.shape[1], \
-        f"geometry chords {pts.shape[0]} != brightness chords {bright.shape[1]}"
+    assert (
+        pts.shape[0] == bright.shape[1]
+    ), f"geometry chords {pts.shape[0]} != brightness chords {bright.shape[1]}"
 
     # drop dead chords (all-zero brightness)
     alive = np.nanmax(np.abs(bright), axis=0) > 0
@@ -174,9 +177,14 @@ def flux_surface_inversion(
             continue
         b = np.nanmean(bright[m, :], axis=0)
         L = _path_length_matrix(grid, pts, t, shell_edges, step)
-        row_ok = (L.sum(axis=1) > 0) & np.isfinite(b)
+        # Drop negative/non-finite brightness channels, same as core_xray_emissivity.
+        row_ok = (L.sum(axis=1) > 0) & np.isfinite(b) & (b >= 0.0)
         if row_ok.sum() < nshells // 2:
             continue
+        if verbose:
+            n_bad = int((L.sum(axis=1) > 0).sum() - row_ok.sum())
+            if n_bad > 0:
+                print(f"t={t:.4f}s: ignoring {n_bad} negative/non-finite chord values")
         emis[it] = _solve_profile(L[row_ok], b[row_ok], reg)
         n_used[it] = int(row_ok.sum())
         if verbose:
@@ -197,15 +205,19 @@ def main() -> None:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     ap.add_argument("--shot", type=int, required=True, help="C-Mod shot number")
-    ap.add_argument("--times", type=float, nargs="+", default=None,
-                    help="reconstruction times [s] (default: every EFIT slice)")
-    ap.add_argument("--tree", default=None,
-                    help="EFIT tree (default: efit21->efit18->analysis)")
+    ap.add_argument(
+        "--times",
+        type=float,
+        nargs="+",
+        default=None,
+        help="reconstruction times [s] (default: every EFIT slice)",
+    )
+    ap.add_argument("--tree", default=None, help="EFIT tree (default: efit21->efit18->analysis)")
     ap.add_argument("--nshells", type=int, default=20, help="number of rho shells")
-    ap.add_argument("--reg", type=float, default=0.05,
-                    help="2nd-difference regularization strength")
-    ap.add_argument("--out", default=None,
-                    help="output .npz path (default: profile1d_<shot>.npz)")
+    ap.add_argument(
+        "--reg", type=float, default=0.05, help="2nd-difference regularization strength"
+    )
+    ap.add_argument("--out", default=None, help="output .npz path (default: profile1d_<shot>.npz)")
     ap.add_argument("--quiet", action="store_true", help="suppress per-slice progress")
     args = ap.parse_args()
 
@@ -218,8 +230,10 @@ def main() -> None:
         verbose=not args.quiet,
     )
     ok = np.isfinite(res["emissivity"]).any(axis=1)
-    print(f"inverted {int(ok.sum())}/{len(res['times'])} slices "
-          f"(tree {res['tree']}, {res['wall_seconds']:.2f} s)")
+    print(
+        f"inverted {int(ok.sum())}/{len(res['times'])} slices "
+        f"(tree {res['tree']}, {res['wall_seconds']:.2f} s)"
+    )
     out = args.out if args.out is not None else f"profile1d_{args.shot}.npz"
     np.savez(out, **res)
     print("saved", out)

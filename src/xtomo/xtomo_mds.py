@@ -276,6 +276,25 @@ def read_efit_data(shot: int, tree: str = "analysis"):
     return efit_times, r_magx, z_magx, rbbbs, zbbbs, nbbbs
 
 
+def read_efit_ip(shot: int, tree: str = "analysis"):
+    """
+    Read the EFIT-reconstructed plasma current cpasma(t).
+
+    Used to detect times with no viable equilibrium (e.g. after a disruption,
+    when EFIT may still emit a "reconstruction" with near-zero current).
+
+    Returns
+    -------
+    efit_times : ndarray (n_efit,) [s]
+    ip         : ndarray (n_efit,) [A]
+    """
+    conn = open_tree(shot, tree)
+    efit_times = np.asarray(conn.get("\\efit_aeqdsk:time").data(), dtype=float)
+    ip = np.asarray(conn.get("\\efit_aeqdsk:cpasma").data(), dtype=float)
+    conn.closeAllTrees()
+    return efit_times, ip
+
+
 def read_efit_psi(shot: int, tree: str = "analysis"):
     """
     Read EFIT poloidal flux psi(R,Z,t) and associated axes.
@@ -340,43 +359,59 @@ def read_efit_psi(shot: int, tree: str = "analysis"):
 # ---------------------------------------------------------------------------
 
 
-def read_vessel_tiles(shot: int, tree: str = "analysis"):
+def read_vessel_tiles(shot: int, tree: str = "analysis", verbose: bool = True):
     """
-    Read vacuum-vessel and tile boundary coordinates from the Analysis tree.
+    Read vacuum-vessel and tile boundary coordinates.
+
+    Vessel/tile geometry is fixed device geometry, not equilibrium-specific,
+    and is not mirrored into every EFIT tree (e.g. EFIT21 typically lacks the
+    \\top.limiters nodes). If the requested tree doesn't have them, fall back
+    to the "analysis" tree, which always carries the device geometry.
 
     Returns
     -------
     tiles  : list of (R_array, Z_array) tuples – tile boundary segments
     vessel : list of (R_array, Z_array) tuples – vessel boundary segments
     """
-    conn = open_tree(shot, tree)
 
-    def _read_segs(name):
-        # try:
-        nseg = int(conn.get(f"\\top.limiters.{name}:nseg").data())
-        npts = np.asarray(conn.get(f"\\top.limiters.{name}:pts_per_seg").data(), dtype=int)
-        prefix = (
-            "tile" if name == "tiles" else name
-        )  # 'tile' or 'vessel' [May have been 'vess' at some point?]
-        xdata = np.asarray(conn.get(f"\\top.limiters.{name}:x{prefix}").data(), dtype=float)
-        ydata = np.asarray(conn.get(f"\\top.limiters.{name}:y{prefix}").data(), dtype=float)
-        segs = []
-        for i in range(nseg):
-            n = npts[i]
-            # Handle both (nseg, max_pts) and (max_pts, nseg) shapes
-            if xdata.ndim == 2:
-                if xdata.shape[0] == nseg:
-                    segs.append((xdata[i, :n], ydata[i, :n]))
-                else:
-                    segs.append((xdata[:n, i], ydata[:n, i]))
-        return segs
-        # except Exception as exc:
-        #     print(f"  Warning reading {name} segments: {exc}")
-        #     return []
+    def _read_from_tree(read_tree):
+        conn = open_tree(shot, read_tree)
+        try:
 
-    tiles = _read_segs("tiles")
-    vessel = _read_segs("vessel")
-    conn.closeAllTrees()
+            def _read_segs(name):
+                nseg = int(conn.get(f"\\top.limiters.{name}:nseg").data())
+                npts = np.asarray(conn.get(f"\\top.limiters.{name}:pts_per_seg").data(), dtype=int)
+                prefix = (
+                    "tile" if name == "tiles" else name
+                )  # 'tile' or 'vessel' [May have been 'vess' at some point?]
+                xdata = np.asarray(conn.get(f"\\top.limiters.{name}:x{prefix}").data(), dtype=float)
+                ydata = np.asarray(conn.get(f"\\top.limiters.{name}:y{prefix}").data(), dtype=float)
+                segs = []
+                for i in range(nseg):
+                    n = npts[i]
+                    # Handle both (nseg, max_pts) and (max_pts, nseg) shapes
+                    if xdata.ndim == 2:
+                        if xdata.shape[0] == nseg:
+                            segs.append((xdata[i, :n], ydata[i, :n]))
+                        else:
+                            segs.append((xdata[:n, i], ydata[:n, i]))
+                return segs
+
+            return _read_segs("tiles"), _read_segs("vessel")
+        finally:
+            conn.closeAllTrees()
+
+    try:
+        tiles, vessel = _read_from_tree(tree)
+    except Exception as exc:
+        if tree == "analysis":
+            raise
+        if verbose:
+            print(
+                f'WARNING: could not read vessel/limiter geometry from tree "{tree}" '
+                f'({exc}); falling back to "analysis".'
+            )
+        tiles, vessel = _read_from_tree("analysis")
     return tiles, vessel
 
 

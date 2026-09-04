@@ -17,16 +17,14 @@ repository (defuse-cmod-interface), made self-contained: the 2D reference is
 computed live with ``core_xray_emissivity`` instead of being read from a
 stored DEFUSE HDF5 export.
 """
+
 from __future__ import annotations
 
 import argparse
 import time as _time
 
-import matplotlib
+import matplotlib.pyplot as plt
 import numpy as np
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
 
 from .core_xray_emissivity import core_xray_emissivity  # noqa: E402
 from .efit_rho import resolve_flux_grid_from_conn  # noqa: E402
@@ -95,22 +93,37 @@ def compare_1d_2d_emissivity(
     shell_w = shell_edges[1] - shell_edges[0]
     both = np.isfinite(e_1d) & np.isfinite(e_2d)
     scale = np.nanmax(np.abs(e_2d[both])) if both.any() else np.nan
-    nrms = (float(np.sqrt(np.nanmean((e_1d[both] - e_2d[both]) ** 2)) / scale)
-            if both.any() and scale > 0 else np.nan)
+    nrms = (
+        float(np.sqrt(np.nanmean((e_1d[both] - e_2d[both]) ** 2)) / scale)
+        if both.any() and scale > 0
+        else np.nan
+    )
 
-    print(f"peak rho: 1D={rho_c[i_1d]:.3f}  2D-projected={rho_c[i_2d]:.3f}  "
-          f"(shell width {shell_w:.3f}) -> "
-          f"{'OK' if abs(i_1d - i_2d) <= 1 else 'MISMATCH'}")
+    print(
+        f"peak rho: 1D={rho_c[i_1d]:.3f}  2D-projected={rho_c[i_2d]:.3f}  "
+        f"(shell width {shell_w:.3f}) -> "
+        f"{'OK' if abs(i_1d - i_2d) <= 1 else 'MISMATCH'}"
+    )
     print(f"normalized RMS difference: {nrms:.3f}")
-    print(f"wall time: 1D {wall_1d:.2f} s vs 2D {wall_2d:.2f} s "
-          f"(x{wall_2d / max(wall_1d, 1e-9):.0f} speed-up, tree {efit_tree}, "
-          f"{res['n_chords'][0]} chords)")
+    print(
+        f"wall time: 1D {wall_1d:.2f} s vs 2D {wall_2d:.2f} s "
+        f"(x{wall_2d / max(wall_1d, 1e-9):.0f} speed-up, tree {efit_tree}, "
+        f"{res['n_chords'][0]} chords)"
+    )
 
     fig, ax = plt.subplots(figsize=(8, 5), dpi=150)
-    ax.plot(rho_c, e_1d / 1e3, color=BLUE, lw=1.8, marker="o", ms=5,
-            label="1D flux-surface inversion")
-    ax.plot(rho_c, e_2d / 1e3, color=ORANGE, lw=1.8, marker="s", ms=5,
-            label="2D Fourier-Bessel, flux-surface averaged")
+    ax.plot(
+        rho_c, e_1d / 1e3, color=BLUE, lw=1.8, marker="o", ms=5, label="1D flux-surface inversion"
+    )
+    ax.plot(
+        rho_c,
+        e_2d / 1e3,
+        color=ORANGE,
+        lw=1.8,
+        marker="s",
+        ms=5,
+        label="2D Fourier-Bessel, flux-surface averaged",
+    )
     ax.grid(True, color=GRID_C, lw=0.8)
     ax.set_axisbelow(True)
     for s in ("top", "right"):
@@ -120,7 +133,9 @@ def compare_1d_2d_emissivity(
     ax.tick_params(colors=MUTED, labelsize=9)
     ax.set_title(
         f"CMOD #{shot} SXR emissivity profile @ {t_used:.3f} s ({efit_tree})",
-        loc="left", fontsize=10, color=INK,
+        loc="left",
+        fontsize=10,
+        color=INK,
     )
     ax.set_xlabel(r"$\rho = \sqrt{\psi_n}$", fontsize=10, color=INK2)
     ax.set_ylabel("emissivity [kW/m$^3$]", fontsize=10, color=INK2)
@@ -149,14 +164,23 @@ def compare_1d_2d_emissivity(
 
 
 def main() -> None:
+    # Force a non-interactive backend only for CLI use, so importing this
+    # module from a notebook doesn't hijack the notebook's own backend.
+    import matplotlib
+
+    matplotlib.use("Agg")
+
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    ap.add_argument("--shot", type=int, required=True, help="C-Mod shot number")
-    ap.add_argument("--time", type=float, required=True, help="reconstruction time [s]")
+    ap.add_argument("--shot", type=int, default=1090925012, help="C-Mod shot number")
+    ap.add_argument("--time", type=float, default=0.180, help="reconstruction time [s]")
     ap.add_argument("--nshells", type=int, default=20, help="number of rho shells")
-    ap.add_argument("--efit-tree", default=None,
-                    help="EFIT tree for both methods (default: efit21->efit18->analysis)")
+    ap.add_argument(
+        "--efit-tree",
+        default=None,
+        help="EFIT tree for both methods (default: efit21->efit18->analysis)",
+    )
     ap.add_argument("--out", default=None, help="output PNG path")
     ap.add_argument("--quiet", action="store_true", help="suppress inversion progress")
     args = ap.parse_args()
