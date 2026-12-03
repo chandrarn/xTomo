@@ -30,6 +30,7 @@ from .xtomo_mds import (
     chord_radii_for_array,
     open_tree,
     read_efit_data,
+    read_efit_ip,
     read_efit_psi,
     read_tomography_settings,
     read_xray_brightness,
@@ -338,6 +339,7 @@ def core_xray_emissivity(
     zmax: float = 0.42,
     dr: float = 0.02,
     dz: float = 0.02,
+    min_plasma_current: float = 50e3,
     verbose: bool = True,
 ) -> xr.Dataset:
     """
@@ -363,6 +365,10 @@ def core_xray_emissivity(
     rnorm           : normalisation radius [m] if not using EFIT (default 0.45)
     rmin/rmax/zmin/zmax : output grid bounds [m]
     dr / dz         : output grid spacing [m]
+    min_plasma_current : minimum |EFIT cpasma| [A] required to attempt a
+                      reconstruction; timepoints below this (e.g. after a
+                      disruption, when EFIT may still emit a near-zero-current
+                      "equilibrium") are skipped and left as NaN
     verbose         : print progress information
 
     Returns
@@ -457,10 +463,26 @@ def core_xray_emissivity(
     # ------------------------------------------------------------------
     # Read EFIT data if required by any flag
     # ------------------------------------------------------------------
+    # _efit_times : EFIT sample times [s], shape (nt,)
+    # _rc_arr / _zc_arr : plasma magnetic-axis R/Z [m] per EFIT time, shape (nt,)
+    # _ct_arr           : times matching _rc_arr/_zc_arr (magnetic-axis "centre" times)
+    # _rbbbs / _zbbbs   : LCFS (last-closed-flux-surface) boundary point R/Z [m],
+    #                     shape (nt, max_nbbbs); only the first _nbbbs[i] columns
+    #                     of row i are valid, the rest is padding
+    # _nbbbs            : number of valid LCFS boundary points per EFIT time,
+    #                     shape (nt,); can be 0 for limiter/rampdown phases with
+    #                     no diverted boundary
+    # _rnt_arr          : times matching _rbbbs/_zbbbs/_nbbbs ("rnorm" times)
+    # _rn_arr           : fixed normalisation radius rnorm [m] per _rnt_arr time,
+    #                     only used when auto_calc_rnorm=False
+    # _ip_times / _ip_arr : EFIT-reconstructed plasma current cpasma(t) [A],
+    #                     used to detect post-disruption timepoints with no
+    #                     viable equilibrium
     _efit_times = None
     _rc_arr = _zc_arr = _ct_arr = None
     _rbbbs = _zbbbs = _nbbbs = _rnt_arr = None
     _rn_arr = None
+    _ip_times = _ip_arr = None
 
     if use_efit_times or use_efit_center or auto_calc_rnorm:
         if verbose:
@@ -478,6 +500,7 @@ def core_xray_emissivity(
             _zbbbs = zbbbs
             _nbbbs = nbbbs
             _rnt_arr = efit_times
+        _ip_times, _ip_arr = read_efit_ip(shot, tree=efit_tree)
 
     # Fallback defaults when not using EFIT
     if _rc_arr is None:
@@ -584,6 +607,21 @@ def core_xray_emissivity(
         rnorm_idx = int(np.argmin(np.abs(times[it] - _rnt_arr))) if _rnt_arr is not None else 0
 
         t_arr[it] = time[time_index]
+
+        # Skip timepoints with no viable EFIT equilibrium (e.g. post-disruption,
+        # where EFIT may still emit a near-zero-current "reconstruction").
+        if _ip_arr is not None:
+            ip_idx = int(np.argmin(np.abs(t_arr[it] - _ip_times)))
+            ip_val = float(_ip_arr[ip_idx])
+            if abs(ip_val) < min_plasma_current:
+                if verbose:
+                    print(
+                        f"Time = {t_arr[it]:9.6f} s  (step {it+1:5d} of {npts:5d})  "
+                        f"SKIPPED: |Ip| = {abs(ip_val) / 1e3:.1f} kA < "
+                        f"{min_plasma_current / 1e3:.1f} kA threshold (no viable equilibrium)."
+                    )
+                emissivity[:, :, it] = np.nan
+                continue
 
         if (
             psi_cube is not None
@@ -694,9 +732,23 @@ def core_xray_emissivity(
                 if _nbbbs is None or _zbbbs is None:
                     raise RuntimeError("Internal error: LCFS arrays are not initialised.")
                 nb = int(_nbbbs[rnorm_idx])
-                rb = _rbbbs[rnorm_idx, :nb]
-                zb = _zbbbs[rnorm_idx, :nb]
-                rn = float(np.max(np.sqrt((rb - rc) ** 2 + (zb - zc) ** 2)))
+                if nb > 0:
+                    rb = _rbbbs[rnorm_idx, :nb]
+                    zb = _zbbbs[rnorm_idx, :nb]
+                    rn = float(np.max(np.sqrt((rb - rc) ** 2 + (zb - zc) ** 2)))
+                elif rn > 0.0:
+                    # No LCFS boundary points at this EFIT time (e.g. limiter or
+                    # rampdown phase); keep the last valid rnorm instead of crashing.
+                    if verbose:
+                        print(
+                            f"WARNING: EFIT boundary has 0 points at t={times[it]:.3f} s; "
+                            f"reusing previous rnorm ({rn:.3f} m)."
+                        )
+                else:
+                    raise ValueError(
+                        f"EFIT boundary has 0 points at t={times[it]:.3f} s and no "
+                        "previous rnorm is available to fall back on."
+                    )
             else:
                 rn = float(_rn_arr[rnorm_idx]) if _rn_arr is not None else 0.45
             rnorm_idx_old = rnorm_idx
